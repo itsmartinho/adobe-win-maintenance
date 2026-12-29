@@ -15,6 +15,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($IllustratorAutoSaveMinutes -lt 1) {
+    throw [System.ArgumentOutOfRangeException]::new('IllustratorAutoSaveMinutes', 'IllustratorAutoSaveMinutes must be at least 1.')
+}
 . (Join-Path $PSScriptRoot 'AdobePrefsHelpers.ps1')
 
 try {
@@ -118,8 +121,8 @@ if (-not $SkipIllustrator) {
                 if ($updated -ne $raw) {
                     if ($PSCmdlet.ShouldProcess($prefsPath, 'Backup and update Illustrator Prefs')) {
                         $bakPath = "$prefsPath.bak-$todayTag"
-                        if (-not (Test-Path $bakPath)) {
-                            Copy-Item -Path $prefsPath -Destination $bakPath -Force
+                        if (-not (Test-Path -LiteralPath $bakPath)) {
+                            Copy-Item -LiteralPath $prefsPath -Destination $bakPath -Force
                         }
                         [System.IO.File]::WriteAllText($prefsPath, $updated, (New-Object System.Text.UTF8Encoding($false)))
                         $result.illustrator = "updated (v$($latestAi.Ver))"
@@ -145,8 +148,8 @@ if (-not $SkipLightroom) {
             if ($updLr -ne $rawLr) {
                 if ($PSCmdlet.ShouldProcess($lrPrefsPath, 'Backup and update Lightroom CC GPU preferences')) {
                     $lrBak = "$lrPrefsPath.bak-$todayTag"
-                    if (-not (Test-Path $lrBak)) {
-                        Copy-Item -Path $lrPrefsPath -Destination $lrBak -Force
+                    if (-not (Test-Path -LiteralPath $lrBak)) {
+                        Copy-Item -LiteralPath $lrPrefsPath -Destination $lrBak -Force
                     }
                     [System.IO.File]::WriteAllText($lrPrefsPath, $updLr, (New-Object System.Text.UTF8Encoding($false)))
                     $result.lightroom = 'updated'

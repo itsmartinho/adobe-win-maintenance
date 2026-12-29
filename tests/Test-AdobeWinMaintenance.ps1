@@ -1,4 +1,4 @@
-# Standalone unit tests for AdobePrefsHelpers.ps1 (no live registry or Adobe installation touched)
+﻿# Standalone unit tests for AdobePrefsHelpers.ps1 (no live registry or Adobe installation touched)
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'AdobePrefsHelpers.ps1')
 
@@ -76,5 +76,47 @@ $legacy = Find-LegacyAdobeDirs `
     -InDesignFolders @('Version 19.0', 'Version 22.0') -CurrentInDesignVer 22
 
 Assert-Equal ($legacy -join ',') 'Adobe Photoshop 2021,Adobe Photoshop 2026,Adobe Illustrator 29 Settings,Version 19.0' 'Only strictly older Adobe folders flagged as legacy'
+
+# 5. Empty [ 0 ] hex blocks, UTF-8 non-ASCII round-trip, and argument validation
+$utf8Path = "C:\Users\example\Áudio\Recuperação\"
+$utf8Enc = ConvertTo-AdobeHexBlock -Text $utf8Path -Indent "`t`t" -NewLine "`n"
+Assert-Equal (ConvertFrom-AdobeHex -HexBlock $utf8Enc.LinesText) $utf8Path 'UTF-8 non-ASCII hex round-trip preserves accents'
+
+$emptyPrefsIn = @"
+/CrashRecovery {
+	/AutomaticallySave 0
+	/TurnOffForComplexDocument 1
+	/RecoveryFolderLocation [ 0
+	]
+}
+/AutoInstantSave {
+	/IdleLoopTimeInterval 5
+}
+/SmartExportFolderPath [ 0
+		]
+"@
+$emptyPrefsOut = Repair-IllustratorPrefsText -RawText $emptyPrefsIn -TargetRecoveryDir $targetRec -FallbackExportDir $fallbackExp -AutoSaveMinutes 3 -PathExists { param($p) $false }
+$emptyRecAfter = [regex]::Match($emptyPrefsOut, '(?s)/RecoveryFolderLocation\s*\[\s*\d+\s*\r?\n(.*?)\r?\n\t\]')
+Assert-Equal $emptyRecAfter.Success $true 'Empty RecoveryFolderLocation [ 0 ] repaired'
+Assert-Equal (ConvertFrom-AdobeHex -HexBlock $emptyRecAfter.Groups[1].Value) $targetRec 'Empty RecoveryFolderLocation repointed to target'
+$emptyExpAfter = [regex]::Match($emptyPrefsOut, '(?s)/SmartExportFolderPath\s*\[\s*\d+\s*\r?\n(.*?)\r?\n\t\t\]')
+Assert-Equal $emptyExpAfter.Success $true 'Empty SmartExportFolderPath [ 0 ] repaired'
+Assert-Equal (ConvertFrom-AdobeHex -HexBlock $emptyExpAfter.Groups[1].Value) $fallbackExp 'Empty SmartExportFolderPath repointed to fallback'
+
+$threwAutoSave = $false
+try {
+    $null = Repair-IllustratorPrefsText -RawText $emptyPrefsIn -TargetRecoveryDir $targetRec -AutoSaveMinutes 0
+} catch [System.ArgumentOutOfRangeException] {
+    $threwAutoSave = $true
+}
+Assert-Equal $threwAutoSave $true 'AutoSaveMinutes < 1 rejected'
+
+$threwTempDays = $false
+try {
+    & (Join-Path (Split-Path -Parent $PSScriptRoot) 'Clean-CreativeCaches.ps1') -TempMaxAgeDays 0 -WhatIf | Out-Null
+} catch [System.ArgumentOutOfRangeException] {
+    $threwTempDays = $true
+}
+Assert-Equal $threwTempDays $true 'Clean-CreativeCaches rejects TempMaxAgeDays < 1'
 
 Write-Host 'PASS: All adobe-win-maintenance unit tests passed'

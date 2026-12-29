@@ -10,6 +10,9 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+if ($TempMaxAgeDays -lt 1) {
+    throw [System.ArgumentOutOfRangeException]::new('TempMaxAgeDays', 'TempMaxAgeDays must be at least 1.')
+}
 . (Join-Path $PSScriptRoot 'AdobePrefsHelpers.ps1')
 
 try {
@@ -26,8 +29,8 @@ $report = [ordered]@{
 
 function Get-DirSizeMB {
     param([string]$Path)
-    if (-not (Test-Path $Path)) { return 0 }
-    $sum = (Get-ChildItem -Path $Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+    if (-not (Test-Path -LiteralPath $Path)) { return 0 }
+    $sum = (Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
     if ($null -eq $sum) { return 0 }
     return [math]::Round($sum / 1MB, 2)
 }
@@ -75,14 +78,16 @@ if ($ArchiveLegacy) {
     }
 
     foreach ($c in $candidates) {
-        if (Test-Path $c.Src) {
+        if (Test-Path -LiteralPath $c.Src) {
+            $item = Get-Item -LiteralPath $c.Src -Force -ErrorAction SilentlyContinue
+            if ($item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
             $mb = Get-DirSizeMB -Path $c.Src
             $dest = Join-Path $ArchiveRoot ($c.Tag -replace '\s+', '_')
             if ($PSCmdlet.ShouldProcess($c.Src, "Archive (${mb} MB) to $dest and remove original")) {
                 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-                & robocopy.exe $c.Src $dest /E /R:1 /W:1 /NP /NFL /NDL | Out-Null
-                if ($LASTEXITCODE -le 7) {
-                    Remove-Item -Path $c.Src -Recurse -Force -ErrorAction SilentlyContinue
+                & robocopy.exe $c.Src $dest /E /XJ /R:1 /W:1 /NP /NFL /NDL | Out-Null
+                if ($LASTEXITCODE -ge 0 -and $LASTEXITCODE -le 7) {
+                    Remove-Item -LiteralPath $c.Src -Recurse -Force -ErrorAction SilentlyContinue
                     $report.archived += "$($c.Src) (${mb} MB -> $dest)"
                 }
             }
@@ -92,16 +97,24 @@ if ($ArchiveLegacy) {
 
 $cutoff = (Get-Date).AddDays(-$TempMaxAgeDays)
 $freedBytes = 0L
-Get-ChildItem -Path $env:TEMP -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff } | ForEach-Object {
+Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Where-Object {
+    $_.LastWriteTime -lt $cutoff -and -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+} | ForEach-Object {
     try {
+        if ($_.PSIsContainer) {
+            $hasRecentChild = Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -ge $cutoff -or ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } |
+                Select-Object -First 1
+            if ($hasRecentChild) { return }
+        }
         if ($PSCmdlet.ShouldProcess($_.FullName, 'Remove stale temp item')) {
             if ($_.PSIsContainer) {
-                $sz = (Get-ChildItem $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
-                Remove-Item $_.FullName -Recurse -Force -ErrorAction Stop
+                $sz = (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+                Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
                 if ($sz) { $freedBytes += $sz }
             } else {
                 $sz = $_.Length
-                Remove-Item $_.FullName -Force -ErrorAction Stop
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
                 $freedBytes += $sz
             }
         }
